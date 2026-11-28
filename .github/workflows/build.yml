@@ -1,579 +1,126 @@
-
-ring clean(String heard) {
-                  return heard.toLowerCase(Locale.ROOT).replace('’', '\'')
-                          .replace("a.m.", "am").replace("p.m.", "pm")
-                          .replaceAll("[?!,]", "").replaceAll("\\.$", "").trim()
-                          .replaceFirst("^((hey|hi|he|ok|okay) )?(jarvis )?(please )?", "");
-              }
-
-              private static boolean has(String c, String words) {
-                  return c.matches(".*\\b(" + words + ")\\b.*");
-              }
-
-              public static String find(String c) {
-                  if (c.isEmpty()) return "none";
-                  if (c.matches("(help|commands|show commands)")) return "help";
-                  if (c.matches("(what('s| is)? )?(the )?(current )?time( now| is it( now)?)?")) return "time";
-                  if (c.matches("(what('s| is)? )?(the |today's )?date( today)?|today's date")) return "date";
-                  if (has(c, "battery") && has(c, "my|level|percentage|how much|status|check")) return "battery";
-                  if (c.matches("(who|what|when|where|why|how)\\b.*")) return "ask";
-                  if (has(c, "wifi|wi-fi")) return "wifi";
-                  if (has(c, "bluetooth")) return "bluetooth";
-                  if (c.startsWith("open ")) return c.matches("open (the |tha |my )?camera( app)?") ? "camera" : "app";
-                  if (has(c, "hold") && has(c, "call")) return "hold";
-                  if (has(c, "answer|receive|accept|pick up|pickup") && has(c, "call|phone")) return "answer";
-                  if (has(c, "end|cut|reject|decline|hang up|disconnect") && has(c, "call|phone")) return "endcall";
-                  if (has(c, "do not disturb|don't disturb|dont disturb|dnd"))
-                      return has(c, "off|disable|stop") ? "dndoff" : "dndon";
-                  if (has(c, "vibrate|vibration|vibrator")) return "vibrate";
-                  if (has(c, "silent")) return "silent";
-                  if (has(c, "ring mode|ringing mode|ringer mode|normal mode|general mode|sound mode")) return "ring";
-                  if (has(c, "selfie")) return "selfie";
-                  if (has(c, "take|click|capture") && has(c, "photo|picture|pic|image")) return "photo";
-                  if (has(c, "video") && has(c, "record|recording|shoot|start|take")) return "video";
-                  if (has(c, "stop") && has(c, "recording")) return "stoprecord";
-                  if (has(c, "record|recording")) return "audio";
-                  if (has(c, "lock")) return "lock";
-                  if (has(c, "torch|flashlight")) return has(c, "off") ? "torchoff" : "torchon";
-                  if (has(c, "volume")) {
-                      if (has(c, "up|increase|raise|high")) return "volumeup";
-                      if (has(c, "down|decrease|reduce|low")) return "volumedown";
-                  }
-                  if (has(c, "alarm")) return "alarm";
-                  if (has(c, "timer")) return "timer";
-                  if (has(c, "next song|next track|next music")) return "next";
-                  if (has(c, "previous song|previous track|last song")) return "previous";
-                  if (c.matches("(play|resume)( the)?( music| song)?")) return "play";
-                  if (c.matches("(pause|stop)( the)?( music| song)?")) return "pause";
-                  if (c.matches("(call|dial) \\+?[0-9][0-9 -]{2,}")) return "dial";
-                  return "ask";
-              }
-          }
-          JEOF
-      - name: Write LockReceiver.java (app/src/main/java/com/example/jarvis)
-        run: |
-          mkdir -p JarvisApp/app/src/main/java/com/example/jarvis
-          cat > JarvisApp/app/src/main/java/com/example/jarvis/LockReceiver.java <<'JEOF'
-          package com.example.jarvis;
-
-          import android.app.admin.DeviceAdminReceiver;
-
-          // Needed so the app is allowed to lock the screen
-          public class LockReceiver extends DeviceAdminReceiver {
-          }
-          JEOF
-      - name: Write MainActivity.java (app/src/main/java/com/example/jarvis)
-        run: |
-          mkdir -p JarvisApp/app/src/main/java/com/example/jarvis
-          cat > JarvisApp/app/src/main/java/com/example/jarvis/MainActivity.java <<'JEOF'
-          package com.example.jarvis;
-
-          import android.Manifest;
-          import android.app.Activity;
-          import android.app.NotificationManager;
-          import android.app.admin.DevicePolicyManager;
-          import android.content.ComponentName;
-          import android.content.ContentValues;
-          import android.content.Intent;
-          import android.content.pm.PackageManager;
-          import android.content.pm.ResolveInfo;
-          import android.graphics.SurfaceTexture;
-          import android.hardware.Camera;
-          import android.hardware.camera2.CameraCharacteristics;
-          import android.hardware.camera2.CameraManager;
-          import android.media.AudioManager;
-          import android.media.MediaRecorder;
-          import android.net.Uri;
-          import android.os.BatteryManager;
-          import android.os.Bundle;
-          import android.os.Handler;
-          import android.os.Looper;
-          import android.os.ParcelFileDescriptor;
-          import android.provider.AlarmClock;
-          import android.provider.MediaStore;
-          import android.provider.Settings;
-          import android.speech.RecognizerIntent;
-          import android.speech.tts.TextToSpeech;
-          import android.telecom.TelecomManager;
-          import android.view.KeyEvent;
-          import android.view.WindowManager;
-          import android.widget.Button;
-          import android.widget.EditText;
-          import android.widget.LinearLayout;
-          import android.widget.ScrollView;
-          import android.widget.TextView;
-
-          import java.io.OutputStream;
-          import java.text.DateFormat;
-          import java.util.ArrayList;
-          import java.util.Date;
-          import java.util.List;
-          import java.util.Locale;
-          import java.util.regex.Matcher;
-          import java.util.regex.Pattern;
-
-          @SuppressWarnings("deprecation")
-          public class MainActivity extends Activity {
-              private static final int SPEECH = 1;
-              private static final String HELP = "Tap Talk and say:\n\n"
-                      + "open camera / open WhatsApp\ntake photo / take selfie\nrecord video\n"
-                      + "record audio / stop recording\nanswer call / end call\n"
-                      + "do not disturb on / off\nvibrate mode / silent mode / ring mode\n"
-                      + "torch on / off\nvolume up / down\nlock screen\n"
-                      + "set alarm for 7 30 am\nset timer for 5 minutes\n"
-                      + "play music / pause music / next song\ncall 9876543210\n"
-                      + "wifi / bluetooth\ntime / date / battery level\n\nAny question goes to Claude.";
-
-              private TextView status;
-              private Button talk;
-              private TextToSpeech voice;
-              private MediaRecorder recorder;
-              private ParcelFileDescriptor recordFile;
-              private Uri recordUri;
-              private Camera camera;
-              private final Handler timer = new Handler(Looper.getMainLooper());
-
-              @Override
-              protected void onCreate(Bundle saved) {
-                  super.onCreate(saved);
-                  LinearLayout page = new LinearLayout(this);
-                  page.setOrientation(LinearLayout.VERTICAL);
-                  page.setFitsSystemWindows(true);
-
-                  status = new TextView(this);
-                  status.setTextSize(18);
-                  status.setPadding(40, 40, 40, 40);
-                  status.setText(HELP);
-                  ScrollView scroll = new ScrollView(this);
-                  scroll.addView(status);
-
-                  talk = new Button(this);
-                  talk.setText("Talk");
-                  talk.setTextSize(28);
-                  talk.setOnClickListener(v -> {
-                      if (recorder != null) stopRecording();
-                      else listen();
-                  });
-
-                  EditText box = new EditText(this);
-                  box.setHint("Or type a command");
-                  box.setSingleLine(true);
-
-                  Button run = new Button(this);
-                  run.setText("Run");
-                  run.setOnClickListener(v -> handle(box.getText().toString()));
-
-                  page.addView(scroll, new LinearLayout.LayoutParams(
-                          LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
-                  page.addView(talk);
-                  page.addView(box);
-                  page.addView(run);
-                  setContentView(page);
-
-                  voice = new TextToSpeech(this, result -> { });
-              }
-
-              private void listen() {
-                  Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
-                  i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
-                  i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN");
-                  i.putExtra(RecognizerIntent.EXTRA_PROMPT, "Say a command");
-                  try {
-                      startActivityForResult(i, SPEECH);
-                  } catch (Exception e) {
-                      say("Voice input is not available. Please type the command.");
-                  }
-              }
-
-              @Override
-              protected void onActivityResult(int request, int result, Intent data) {
-                  super.onActivityResult(request, result, data);
-                  if (request == SPEECH && result == RESULT_OK && data != null) {
-                      ArrayList<String> words = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
-                      if (words != null && !words.isEmpty()) handle(words.get(0));
-                  }
-              }
-
-              private void handle(String heard) {
-                  String c = Commands.clean(heard);
-                  try {
-                      switch (Commands.find(c)) {
-                          case "none": break;
-                          case "help": status.setText(HELP); break;
-                          case "time": say("The time is " + DateFormat.getTimeInstance(DateFormat.SHORT).format(new Date())); break;
-                          case "date": say("Today is " + DateFormat.getDateInstance(DateFormat.FULL).format(new Date())); break;
-                          case "battery":
-                              BatteryManager battery = (BatteryManager) getSystemService(BATTERY_SERVICE);
-                              say("Battery is " + battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) + " percent");
-                              break;
-                          case "wifi": open(new Intent(Settings.ACTION_WIFI_SETTINGS), "Opening Wi-Fi settings"); break;
-                          case "bluetooth": open(new Intent(Settings.ACTION_BLUETOOTH_SETTINGS), "Opening Bluetooth settings"); break;
-                          case "camera": open(new Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA), "Opening camera"); break;
-                          case "app":
-                              openApp(c.substring(5).replaceFirst("^(the|tha|my) ", "").replaceFirst(" app$", "").trim());
-                              break;
-                          case "hold": say("Sorry, this app cannot hold calls. Please use the hold button."); break;
-                          case "answer": call(true); break;
-                          case "endcall": call(false); break;
-                          case "dndon": doNotDisturb(true); break;
-                          case "dndoff": doNotDisturb(false); break;
-                          case "vibrate": ringer(AudioManager.RINGER_MODE_VIBRATE, "Vibrate mode"); break;
-                          case "silent": ringer(AudioManager.RINGER_MODE_SILENT, "Silent mode"); break;
-                          case "ring": ringer(AudioManager.RINGER_MODE_NORMAL, "Ring mode"); break;
-                          case "photo": takePhoto(false); break;
-                          case "selfie": takePhoto(true); break;
-                          case "video": open(new Intent(MediaStore.INTENT_ACTION_VIDEO_CAMERA), "Tap the record button to start video"); break;
-                          case "audio": startRecording(); break;
-                          case "stoprecord": stopRecording(); break;
-                          case "lock": lockScreen(); break;
-                          case "torchon": torch(true); break;
-                          case "torchoff": torch(false); break;
-                          case "volumeup": volume(AudioManager.ADJUST_RAISE); break;
-                          case "volumedown": volume(AudioManager.ADJUST_LOWER); break;
-                          case "alarm": alarm(c); break;
-                          case "timer": countdown(c); break;
-                          case "play": media(KeyEvent.KEYCODE_MEDIA_PLAY); break;
-                          case "pause": media(KeyEvent.KEYCODE_MEDIA_PAUSE); break;
-                          case "next": media(KeyEvent.KEYCODE_MEDIA_NEXT); break;
-                          case "previous": media(KeyEvent.KEYCODE_MEDIA_PREVIOUS); break;
-                          case "dial":
-                              String number = c.replaceAll("[^0-9+]", "");
-                              open(new Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + number)), "Tap the call button");
-                              break;
-                          default: askClaude(heard);
-                      }
-                  } catch (Exception e) {
-                      say("Sorry, that did not work on this phone");
-                  }
-              }
-
-              private void open(Intent intent, String message) {
-                  startActivity(intent);
-                  say(message);
-              }
-
-              private boolean allowed(String permission) {
-                  if (checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED) return true;
-                  requestPermissions(new String[]{permission}, 2);
-                  say("Tap Allow, then say the command again");
-                  return false;
-              }
-
-              private void askClaude(String question) {
-                  Intent send = new Intent(Intent.ACTION_SEND);
-                  send.setType("text/plain");
-                  send.putExtra(Intent.EXTRA_TEXT, question);
-                  send.setPackage("com.anthropic.claude");
-                  try {
-                      open(send, "Asking Claude");
-                  } catch (Exception e) {
-                      Uri search = Uri.parse("https://duckduckgo.com/?q=" + Uri.encode(question));
-                      open(new Intent(Intent.ACTION_VIEW, search), "Searching the web");
-                  }
-              }
-
-              private void openApp(String name) {
-                  String wanted = name.replace(" ", "");
-                  if (wanted.isEmpty()) {
-                      say("Which app?");
-                      return;
-                  }
-                  PackageManager pm = getPackageManager();
-                  Intent all = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
-                  List<ResolveInfo> apps = pm.queryIntentActivities(all, 0);
-                  String found = null;
-                  for (ResolveInfo app : apps) {
-                      String label = app.loadLabel(pm).toString().toLowerCase(Locale.ROOT).replace(" ", "");
-                      if (label.equals(wanted)) {
-                          found = app.activityInfo.packageName;
-                          break;
-                      }
-                      if (found == null && label.contains(wanted)) found = app.activityInfo.packageName;
-                  }
-                  Intent launch = found == null ? null : pm.getLaunchIntentForPackage(found);
-                  if (launch == null) say("I could not find " + name);
-                  else open(launch, "Opening " + name);
-              }
-
-              private void call(boolean answer) {
-                  if (!allowed(Manifest.permission.ANSWER_PHONE_CALLS)) return;
-                  TelecomManager phone = (TelecomManager) getSystemService(TELECOM_SERVICE);
-                  if (answer) {
-                      phone.acceptRingingCall();
-                      status.setText("Answering call");
-                  } else {
-                      status.setText(phone.endCall() ? "Call ended" : "No call to end");
-                  }
-              }
-
-              private boolean soundAccess() {
-                  NotificationManager manager = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
-                  if (manager.isNotificationPolicyAccessGranted()) return true;
-                  open(new Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS),
-                          "Allow My Jarvis, go back, then say it again");
-                  return false;
-              }
-
-              private void doNotDisturb(boolean on) {
-                  if (!soundAccess()) return;
-                  NotificationManager manager = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
-                  manager.setInterruptionFilter(on ? NotificationManager.INTERRUPTION_FILTER_PRIORITY
-                          : NotificationManager.INTERRUPTION_FILTER_ALL);
-                  status.setText(on ? "Do not disturb on" : "Do not disturb off");
-              }
-
-              private void ringer(int mode, String message) {
-                  if (!soundAccess()) return;
-                  AudioManager audio = (AudioManager) getSystemService(AUDIO_SERVICE);
-                  audio.setRingerMode(mode);
-                  status.setText(message);
-              }
-
-              private void volume(int direction) {
-                  AudioManager audio = (AudioManager) getSystemService(AUDIO_SERVICE);
-                  audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, direction, AudioManager.FLAG_SHOW_UI);
-                  status.setText("Volume changed");
-              }
-
-              private void media(int key) {
-                  AudioManager audio = (AudioManager) getSystemService(AUDIO_SERVICE);
-                  audio.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, key));
-                  audio.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, key));
-                  status.setText("Music command sent");
-              }
-
-              private void alarm(String c) {
-                  Intent set = new Intent(AlarmClock.ACTION_SET_ALARM);
-                  Matcher m = Pattern.compile("(\\d{1,2})(?:[: ]?(\\d{2}))?\\s*(am|pm)?").matcher(c);
-                  if (m.find()) {
-                      int hour = Integer.parseInt(m.group(1));
-                      int minute = m.group(2) == null ? 0 : Integer.parseInt(m.group(2));
-                      if ("pm".equals(m.group(3)) && hour < 12) hour += 12;
-                      if ("am".equals(m.group(3)) && hour == 12) hour = 0;
-                      if (hour > 23 || minute > 59) {
-                          say("Please say a correct time");
-                          return;
-                      }
-                      set.putExtra(AlarmClock.EXTRA_HOUR, hour);
-                      set.putExtra(AlarmClock.EXTRA_MINUTES, minute);
-                  }
-                  open(set, "Opening alarm. Please check the time.");
-              }
-
-              private void countdown(String c) {
-                  Intent set = new Intent(AlarmClock.ACTION_SET_TIMER);
-                  Matcher m = Pattern.compile("(\\d{1,4})\\s*(second|minute|hour)").matcher(c);
-                  if (m.find()) {
-                      int n = Integer.parseInt(m.group(1));
-                      String unit = m.group(2);
-                      int seconds = unit.equals("hour") ? n * 3600 : unit.equals("minute") ? n * 60 : n;
-                      set.putExtra(AlarmClock.EXTRA_LENGTH, seconds);
-                  }
-                  open(set, "Opening timer");
-              }
-
-              private void takePhoto(boolean front) {
-                  if (!allowed(Manifest.permission.CAMERA)) return;
-                  if (camera != null) return;
-                  int wanted = front ? Camera.CameraInfo.CAMERA_FACING_FRONT : Camera.CameraInfo.CAMERA_FACING_BACK;
-                  Camera.CameraInfo info = new Camera.CameraInfo();
-                  for (int id = 0; id < Camera.getNumberOfCameras(); id++) {
-                      Camera.getCameraInfo(id, info);
-                      if (info.facing != wanted) continue;
-                      try {
-                          camera = Camera.open(id);
-                          Camera.Parameters settings = camera.getParameters();
-                          settings.setRotation(info.orientation);
-                          Camera.Size best = settings.getSupportedPictureSizes().get(0);
-                          for (Camera.Size size : settings.getSupportedPictureSizes()) {
-                              if ((long) size.width * size.height > (long) best.width * best.height) best = size;
-                          }
-                          settings.setPictureSize(best.width, best.height);
-                          camera.setParameters(settings);
-                          camera.setPreviewTexture(new SurfaceTexture(10));
-                          camera.startPreview();
-                          say("Hold still");
-                          // Wait so the camera can adjust to the light
-                          timer.postDelayed(() -> {
-                              if (camera == null) return;
-                              try {
-                                  camera.takePicture(null, null, (bytes, cam) -> {
-                                      savePhoto(bytes);
-                                      closeCamera();
-                                  });
-                              } catch (Exception e) {
-                                  closeCamera();
-                                  say("I could not take the photo");
-                              }
-                          }, 2000);
-                      } catch (Exception e) {
-                          closeCamera();
-                          say("I could not take the photo");
-                      }
-                      return;
-                  }
-                  say("Camera not found");
-              }
-
-              private void savePhoto(byte[] bytes) {
-                  ContentValues info = new ContentValues();
-                  info.put(MediaStore.MediaColumns.DISPLAY_NAME, "Jarvis_" + System.currentTimeMillis() + ".jpg");
-                  info.put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg");
-                  info.put(MediaStore.MediaColumns.RELATIVE_PATH, "Pictures/Jarvis");
-                  try {
-                      Uri uri = getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, info);
-                      try (OutputStream out = getContentResolver().openOutputStream(uri)) {
-                          out.write(bytes);
-                      }
-                      say("Photo saved in Pictures, Jarvis folder");
-                  } catch (Exception e) {
-                      say("I could not save the photo");
-                  }
-              }
-
-              private void closeCamera() {
-                  if (camera != null) {
-                      camera.release();
-                      camera = null;
-                  }
-              }
-
-              private void startRecording() {
-                  if (!allowed(Manifest.permission.RECORD_AUDIO)) return;
-                  if (recorder != null) return;
-                  try {
-                      ContentValues info = new ContentValues();
-                      info.put(MediaStore.MediaColumns.DISPLAY_NAME, "Jarvis_" + System.currentTimeMillis() + ".m4a");
-                      info.put(MediaStore.MediaColumns.MIME_TYPE, "audio/mp4");
-                      info.put(MediaStore.MediaColumns.RELATIVE_PATH, "Music/Jarvis");
-                      recordUri = getContentResolver().insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, info);
-                      recordFile = getContentResolver().openFileDescriptor(recordUri, "w");
-                      recorder = new MediaRecorder();
-                      recorder.setAudioSource(MediaRecorder.AudioSource.MIC);
-                      recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);
-                      recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC);
-                      recorder.setAudioSamplingRate(44100);
-                      recorder.setAudioEncodingBitRate(128000);
-                      recorder.setOutputFile(recordFile.getFileDescriptor());
-                      recorder.prepare();
-                      recorder.start();
-                      getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-                      talk.setText("Stop recording");
-                      status.setText("Recording audio. Keep this app open.");
-                  } catch (Exception e) {
-                      finishRecording(false);
-                      say("I could not start recording");
-                  }
-              }
-
-              private void stopRecording() {
-                  if (recorder == null) {
-                      say("Nothing is recording");
-                      return;
-                  }
-                  boolean saved = true;
-                  try {
-                      recorder.stop();
-                  } catch (Exception e) {
-                      saved = false;
-                  }
-                  finishRecording(saved);
-                  say(saved ? "Recording saved in Music, Jarvis folder" : "Recording was too short");
-              }
-
-              private void finishRecording(boolean keep) {
-                  if (recorder != null) recorder.release();
-                  recorder = null;
-                  try {
-                      if (recordFile != null) recordFile.close();
-                  } catch (Exception ignored) {
-                  }
-                  recordFile = null;
-                  if (!keep && recordUri != null) getContentResolver().delete(recordUri, null, null);
-                  recordUri = null;
-                  getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-                  talk.setText("Talk");
-              }
-
-              private void lockScreen() {
-                  DevicePolicyManager manager = (DevicePolicyManager) getSystemService(DEVICE_POLICY_SERVICE);
-                  ComponentName admin = new ComponentName(this, LockReceiver.class);
-                  if (manager.isAdminActive(admin)) {
-                      manager.lockNow();
-                  } else {
-                      Intent ask = new Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN);
-                      ask.putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, admin);
-                      ask.putExtra(DevicePolicyManager.EXTRA_ADD_EXPLANATION, "Allows My Jarvis to lock the screen.");
-                      startActivity(ask);
-                  }
-              }
-
-              private void torch(boolean on) throws Exception {
-                  CameraManager cameras = (CameraManager) getSystemService(CAMERA_SERVICE);
-                  for (String id : cameras.getCameraIdList()) {
-                      Boolean flash = cameras.getCameraCharacteristics(id)
-                              .get(CameraCharacteristics.FLASH_INFO_AVAILABLE);
-                      if (flash != null && flash) {
-                          cameras.setTorchMode(id, on);
-                          say(on ? "Torch on" : "Torch off");
-                          return;
-                      }
-                  }
-                  say("No torch found");
-              }
-
-              private void say(String text) {
-                  status.setText(text);
-                  voice.speak(text, TextToSpeech.QUEUE_FLUSH, null, "jarvis");
-              }
-
-              @Override
-              protected void onStop() {
-                  if (recorder != null) stopRecording();
-                  timer.removeCallbacksAndMessages(null);
-                  closeCamera();
-                  super.onStop();
-              }
-
-              @Override
-              protected void onDestroy() {
-                  voice.shutdown();
-                  super.onDestroy();
-              }
-          }
-          JEOF
-      - name: Write device_admin.xml (app/src/main/res/xml)
-        run: |
-          mkdir -p JarvisApp/app/src/main/res/xml
-          cat > JarvisApp/app/src/main/res/xml/device_admin.xml <<'JEOF'
-          <?xml version="1.0" encoding="utf-8"?>
-          <device-admin xmlns:android="http://schemas.android.com/apk/res/android">
-              <uses-policies>
-                  <force-lock />
-              </uses-policies>
-          </device-admin>
-          JEOF
-      - name: Write build.gradle (root)
+name: Build APK
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.9
+      - name: Unpack app code
         run: |
           mkdir -p JarvisApp
-          cat > JarvisApp/build.gradle <<'JEOF'
-          plugins { id 'com.android.application' version '8.7.3' apply false }
-          JEOF
-      - name: Write settings.gradle (root)
-        run: |
-          mkdir -p JarvisApp
-          cat > JarvisApp/settings.gradle <<'JEOF'
-          pluginManagement {
-              repositories { google(); mavenCentral(); gradlePluginPortal() }
-          }
-          dependencyResolutionManagement {
-              repositories { google(); mavenCentral() }
-          }
-          rootProject.name = "JarvisApp"
-          include ':app'
-          JEOF
+          base64 -d <<'CODE' > app.tar.xz
+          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
+          CODE
+          echo "94f72c11dbfee0f4cce41a34517d29d64b8f9a3d8fda62da43ad0d3d456cf51d  app.tar.xz" | sha256sum -c
+          tar -xJf app.tar.xz -C JarvisApp
       - run: gradle -p JarvisApp assembleDebug
       - uses: actions/upload-artifact@v4
         with:
           name: MyJarvis-apk
           path: JarvisApp/app/build/outputs/apk/debug/app-debug.apk
+# END OF FILE
