@@ -1,3 +1,4 @@
+
 name: Build APK
 on: [push, workflow_dispatch]
 jobs:
@@ -13,6 +14,42 @@ jobs:
         with:
           gradle-version: 8.9
       - run: unzip -o JarvisApp.zip
+      - name: Add questions to Claude
+        run: |
+          python3 - <<'PY'
+          p = 'JarvisApp/app/src/main/java/com/example/jarvis/MainActivity.java'
+          s = open(p).read()
+          if 'askClaude' not in s:
+              def swap(old, new):
+                  global s
+                  assert old in s, old
+                  s = s.replace(old, new, 1)
+              swap(r'if (c.matches(".*\\block\\b.*")) {',
+                   r'if (c.matches("^(who|what|when|where|why|how)\\b.*")) { askClaude(heard); } else if (c.matches(".*\\block\\b.*")) {')
+              swap('say("I don\'t know this command: " + heard);', 'askClaude(heard);')
+              swap('private void openCamera() {', '''private void askClaude(String question) {
+                  Intent send = new Intent(Intent.ACTION_SEND);
+                  send.setType("text/plain");
+                  send.putExtra(Intent.EXTRA_TEXT, question);
+                  send.setPackage("com.anthropic.claude");
+                  try {
+                      startActivity(send);
+                      say("Asking Claude");
+                  } catch (Exception e) {
+                      try {
+                          android.net.Uri search = android.net.Uri.parse(
+                                  "https://duckduckgo.com/?q=" + android.net.Uri.encode(question));
+                          startActivity(new Intent(Intent.ACTION_VIEW, search));
+                          say("Searching the web");
+                      } catch (Exception again) {
+                          say("I could not open Claude or a browser");
+                      }
+                  }
+              }
+
+              private void openCamera() {''')
+              open(p, 'w').write(s)
+          PY
       - run: gradle -p JarvisApp assembleDebug
       - uses: actions/upload-artifact@v4
         with:
